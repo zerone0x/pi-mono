@@ -462,9 +462,35 @@ export class ModelRegistry {
 		}
 	}
 
+	private getBuiltInProviderDefaults(providerName: string): { isBuiltIn: boolean; baseUrl?: string; api?: Api } {
+		const providers = getProviders();
+		const isBuiltIn = providers.includes(providerName as KnownProvider);
+		if (!isBuiltIn) {
+			return { isBuiltIn: false };
+		}
+
+		const models = getModels(providerName as KnownProvider) as Model<Api>[];
+		if (models.length === 0) {
+			return { isBuiltIn: true };
+		}
+
+		const baseUrl = models[0].baseUrl;
+		const api = models[0].api;
+		const hasSingleBaseUrl = models.every((model) => model.baseUrl === baseUrl);
+		const hasSingleApi = models.every((model) => model.api === api);
+
+		return {
+			isBuiltIn: true,
+			baseUrl: hasSingleBaseUrl ? baseUrl : undefined,
+			api: hasSingleApi ? api : undefined,
+		};
+	}
+
 	private validateConfig(config: ModelsConfig): void {
 		for (const [providerName, providerConfig] of Object.entries(config.providers)) {
-			const hasProviderApi = !!providerConfig.api;
+			const defaults = this.getBuiltInProviderDefaults(providerName);
+			const isBuiltInProvider = defaults.isBuiltIn;
+			const hasProviderApi = !!providerConfig.api || (isBuiltInProvider && !!defaults.api);
 			const models = providerConfig.models ?? [];
 			const hasModelOverrides =
 				providerConfig.modelOverrides && Object.keys(providerConfig.modelOverrides).length > 0;
@@ -478,18 +504,19 @@ export class ModelRegistry {
 				}
 			} else {
 				// Custom models are merged into provider models and require endpoint + auth.
-				if (!providerConfig.baseUrl) {
+				if (!providerConfig.baseUrl && !defaults.baseUrl) {
 					throw new Error(`Provider ${providerName}: "baseUrl" is required when defining custom models.`);
 				}
-				if (!providerConfig.apiKey) {
+				if (!providerConfig.apiKey && !isBuiltInProvider) {
 					throw new Error(`Provider ${providerName}: "apiKey" is required when defining custom models.`);
 				}
 			}
 
 			for (const modelDef of models) {
 				const hasModelApi = !!modelDef.api;
+				const resolvedApi = modelDef.api ?? providerConfig.api ?? defaults.api;
 
-				if (!hasProviderApi && !hasModelApi) {
+				if (!hasProviderApi && !hasModelApi && !resolvedApi) {
 					throw new Error(
 						`Provider ${providerName}, model ${modelDef.id}: no "api" specified. Set at provider or model level.`,
 					);
@@ -512,8 +539,10 @@ export class ModelRegistry {
 			const modelDefs = providerConfig.models ?? [];
 			if (modelDefs.length === 0) continue; // Override-only, no custom models
 
+			const defaults = this.getBuiltInProviderDefaults(providerName);
+
 			for (const modelDef of modelDefs) {
-				const api = modelDef.api || providerConfig.api;
+				const api = modelDef.api || providerConfig.api || defaults.api;
 				if (!api) continue;
 
 				const compat = mergeCompat(providerConfig.compat, modelDef.compat);
@@ -521,13 +550,15 @@ export class ModelRegistry {
 
 				// Provider baseUrl is required when custom models are defined.
 				// Individual models can override it with modelDef.baseUrl.
+				const baseUrl = modelDef.baseUrl ?? providerConfig.baseUrl ?? defaults.baseUrl;
+				if (!baseUrl) continue;
 				const defaultCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 				models.push({
 					id: modelDef.id,
 					name: modelDef.name ?? modelDef.id,
 					api: api as Api,
 					provider: providerName,
-					baseUrl: modelDef.baseUrl ?? providerConfig.baseUrl!,
+					baseUrl,
 					reasoning: modelDef.reasoning ?? false,
 					input: (modelDef.input ?? ["text"]) as ("text" | "image")[],
 					cost: modelDef.cost ?? defaultCost,

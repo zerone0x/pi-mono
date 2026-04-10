@@ -205,6 +205,29 @@ describe("ModelRegistry", () => {
 			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
 		});
 
+		test("built-in providers can add custom models without redefining baseUrl or apiKey", () => {
+			writeRawModelsJson({
+				openrouter: {
+					models: [
+						{
+							id: "z-ai/glm-5.1",
+							name: "GLM-5.1",
+							reasoning: true,
+						},
+					],
+				},
+			});
+
+			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+			const openrouterModels = getModelsForProvider(registry, "openrouter");
+			const customModel = openrouterModels.find((m) => m.id === "z-ai/glm-5.1");
+			const builtInModel = openrouterModels.find((m) => m.id !== "z-ai/glm-5.1");
+
+			expect(customModel).toBeTruthy();
+			expect(customModel?.api).toBe("openai-completions");
+			expect(customModel?.baseUrl).toBe(builtInModel?.baseUrl);
+		});
+
 		test("custom model with same id replaces built-in model by id", () => {
 			writeModelsJson({
 				openrouter: providerConfig(
